@@ -27,11 +27,11 @@
     </div>
     <div class="cart-footer" id="cartFooter" style="display:none">
       <div class="cart-total">
-        Total: <strong id="cartTotal">$0</strong>
+        Total: <strong id="cartTotal">₹0</strong>
       </div>
       <button class="checkout-btn" id="checkoutBtn">
-  Secure Checkout • UPI • Cards • Net Banking
-</button>
+        Secure Checkout • UPI • Cards • Net Banking
+      </button>
     </div>
   </aside>
 
@@ -49,6 +49,7 @@
         <li><a href="#testimonials">Reviews</a></li>
         <li><a href="#contact">Contact</a></li>
       </ul>
+      <button class="cart-btn" id="accountBtn">👤 Login</button>
       <button class="cart-btn" id="cartToggle">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
         <span id="cartCount">0</span>
@@ -126,13 +127,13 @@
   <!-- MARQUEE STRIP -->
   <div class="marquee-strip">
     <div class="marquee-track">
-      <span>✦ Free Shipping Over $50</span>
+      <span>✦ Free Shipping Over ₹999</span>
       <span>✦ Natural & Organic</span>
       <span>✦ Cruelty Free</span>
       <span>✦ Dermatologist Tested</span>
       <span>✦ 30-Day Returns</span>
       <span>✦ Vegan Formulas</span>
-      <span>✦ Free Shipping Over $50</span>
+      <span>✦ Free Shipping Over ₹999</span>
       <span>✦ Natural & Organic</span>
       <span>✦ Cruelty Free</span>
       <span>✦ Dermatologist Tested</span>
@@ -393,14 +394,14 @@
     <div class="footer-bottom">
       <p>© 2026 Luméra Skincare | Designed by Hamsini Govvala</p>
       <div class="payment-icons">
-  <span>UPI</span>
-  <span>PhonePe</span>
-  <span>Google Pay</span>
-  <span>Paytm</span>
-  <span>Visa</span>
-  <span>Mastercard</span>
-  <span>RuPay</span>
-</div>
+        <span>UPI</span>
+        <span>PhonePe</span>
+        <span>Google Pay</span>
+        <span>Paytm</span>
+        <span>Visa</span>
+        <span>Mastercard</span>
+        <span>RuPay</span>
+      </div>
     </div>
   </footer>
 
@@ -411,6 +412,21 @@
     <div class="modal-content" id="modalContent"></div>
   </div>
 
+  <!-- CHECKOUT MODAL (DEMO) -->
+  <div class="checkout-overlay" id="checkoutOverlay"></div>
+  <div class="checkout-modal" id="checkoutModal">
+    <button class="checkout-close" id="checkoutClose">✕</button>
+    <div id="checkoutBody"></div>
+  </div>
+
+  <!-- ACCOUNT MODAL -->
+  <div class="checkout-overlay acct-ov" id="acctOverlay"></div>
+  <div class="checkout-modal acct-md" id="acctModal">
+    <button class="checkout-close" id="acctClose">✕</button>
+    <div id="acctBody"></div>
+  </div>
+
   <script src="script.js"></script>
+  <script src="features.js"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
 //  LUMÉRA SKINCARE — PREMIUM SCRIPT
 // =========================================
 
-const products = [
+const DEFAULT_PRODUCTS = [
   {
     id: 1,
     name: "Hydrating Cleanser",
@@ -71,8 +71,51 @@ const products = [
   }
 ];
 
+// Products can be edited from the admin panel and are saved in the browser
+function loadProducts() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("lumeraProducts"));
+    if (Array.isArray(saved) && saved.length) return saved;
+  } catch (e) {}
+  return DEFAULT_PRODUCTS.map(p => ({ ...p }));
+}
+let products = loadProducts();
+
+// ===== CART STORAGE (localStorage) =====
+const CART_KEY = "lumeraCart";
+const ORDERS_KEY = "lumeraOrders";
+
+// Saves only id + qty. Price, name and image are always read from
+// the products list, so old or changed prices can never stay in a saved cart.
+function saveCart() {
+  try {
+    const slim = cart.map(item => ({ id: item.id, qty: item.qty }));
+    localStorage.setItem(CART_KEY, JSON.stringify(slim));
+  } catch (e) {
+    console.warn("Could not save cart", e);
+  }
+}
+
+function loadCart() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CART_KEY));
+    if (!Array.isArray(saved)) return [];
+
+    return saved
+      .map(entry => {
+        const product = products.find(p => p.id === entry.id);
+        const qty = Number(entry.qty);
+        if (!product || !Number.isInteger(qty) || qty < 1) return null;
+        return { ...product, qty };
+      })
+      .filter(Boolean);
+  } catch (e) {
+    return [];
+  }
+}
+
 // ===== STATE =====
-let cart = [];
+let cart = loadCart();
 let currentCategory = "all";
 
 // ===== DOM REFS =====
@@ -159,6 +202,8 @@ function changeQty(id, delta) {
 }
 
 function updateCartUI() {
+  saveCart(); // keep localStorage in sync on every change
+
   const total = cart.reduce((sum, i) => sum + i.qty, 0);
   cartCount.textContent = total;
   cartSidebarCount.textContent = total;
@@ -263,10 +308,9 @@ function displayProducts(list) {
       </div>
     `;
 
-    // Attach events directly — no inline onclick, no scope issues
     card.addEventListener("click", () => openModal(product));
     card.querySelector(".qv-btn").addEventListener("click", e => { e.stopPropagation(); openModal(product); });
-    card.querySelector(".wl-btn").addEventListener("click", e => { e.stopPropagation(); showToast(`${product.name} saved to wishlist`); });
+    card.querySelector(".wl-btn").addEventListener("click", e => { e.stopPropagation(); toggleWishlist(product); });
     card.querySelector(".atc-btn").addEventListener("click", e => { e.stopPropagation(); addToCart(product); });
 
     productGrid.appendChild(card);
@@ -334,36 +378,226 @@ document.getElementById("newsletterForm").addEventListener("submit", (e) => {
   e.target.reset();
 });
 
-// ===== CHECKOUT BUTTON =====
-const checkoutBtn = document.getElementById("checkoutBtn");
+// =========================================
+//  CHECKOUT FLOW (DEMO — no real payment)
+// =========================================
+const checkoutOverlay = document.getElementById("checkoutOverlay");
+const checkoutModal = document.getElementById("checkoutModal");
+const checkoutBody = document.getElementById("checkoutBody");
+const checkoutClose = document.getElementById("checkoutClose");
+let isProcessing = false;
 
-if (checkoutBtn) {
-  checkoutBtn.addEventListener("click", () => {
-    if (cart.length === 0) {
-      showToast("Your cart is empty");
+function formatINR(n) {
+  return "₹" + n.toLocaleString("en-IN");
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function cartTotalValue() {
+  return cart.reduce((sum, i) => sum + i.price * i.qty, 0);
+}
+
+function openCheckout() {
+  if (!requireLogin()) return; // must be logged in to check out
+  if (cart.length === 0) {
+    showToast("Your cart is empty");
+    return;
+  }
+  closeCart();
+  renderCheckoutForm();
+  checkoutOverlay.classList.add("active");
+  checkoutModal.classList.add("open");
+  document.body.style.overflow = "hidden";
+}
+
+function closeCheckout() {
+  if (isProcessing) return; // don't close while "payment" is processing
+  checkoutOverlay.classList.remove("active");
+  checkoutModal.classList.remove("open");
+  document.body.style.overflow = "";
+}
+
+function renderPayFields(method) {
+  const box = document.getElementById("payFields");
+  if (method === "UPI") {
+    box.innerHTML = `<input type="text" name="upiId" placeholder="UPI ID (e.g. name@upi)" autocomplete="off">`;
+  } else if (method === "Card") {
+    box.innerHTML = `
+      <input type="text" name="cardNumber" placeholder="Card number (16 digits)" inputmode="numeric" autocomplete="off">
+      <div class="co-two">
+        <input type="text" name="expiry" placeholder="MM/YY" autocomplete="off">
+        <input type="password" name="cvv" placeholder="CVV" inputmode="numeric" autocomplete="off">
+      </div>`;
+  } else {
+    box.innerHTML = `<p class="co-cod-note">Pay in cash when your order is delivered.</p>`;
+  }
+}
+
+function validateCheckout(data) {
+  if (data.name.trim().length < 2) return "Please enter your full name.";
+  if (!/^\d{10}$/.test(data.phone.trim())) return "Phone number must be 10 digits.";
+  if (data.address.trim().length < 8) return "Please enter your full address.";
+  if (!/^\d{6}$/.test(data.pincode.trim())) return "Pincode must be 6 digits.";
+
+  if (data.method === "UPI") {
+    if (!/^[\w.\-]{2,}@[\w]{2,}$/.test((data.upiId || "").trim())) {
+      return "Enter a valid UPI ID, like name@upi.";
+    }
+  }
+  if (data.method === "Card") {
+    const num = (data.cardNumber || "").replace(/\s/g, "");
+    if (!/^\d{16}$/.test(num)) return "Card number must be 16 digits.";
+    if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test((data.expiry || "").trim())) return "Expiry must be in MM/YY format.";
+    if (!/^\d{3}$/.test((data.cvv || "").trim())) return "CVV must be 3 digits.";
+  }
+  return "";
+}
+
+function renderCheckoutForm() {
+  const total = cartTotalValue();
+  const summary = cart.map(i => `
+    <div class="co-row">
+      <span>${escapeHtml(i.name)} × ${i.qty}</span>
+      <span>${formatINR(i.price * i.qty)}</span>
+    </div>`).join("");
+
+  checkoutBody.innerHTML = `
+    <h2 class="co-title">Checkout</h2>
+    <p class="co-demo-note">Demo store: no real payment is taken. Please don't enter real card details.</p>
+
+    <div class="co-summary">
+      ${summary}
+      <div class="co-row co-total"><span>Total</span><strong>${formatINR(total)}</strong></div>
+    </div>
+
+    <form id="checkoutForm" novalidate>
+      <h3 class="co-sub">Delivery details</h3>
+      <input type="text" name="name" placeholder="Full name" autocomplete="off">
+      <input type="tel" name="phone" placeholder="Phone number (10 digits)" inputmode="numeric" autocomplete="off">
+      <textarea name="address" placeholder="Full address"></textarea>
+      <input type="text" name="pincode" placeholder="Pincode (6 digits)" inputmode="numeric" autocomplete="off">
+
+      <h3 class="co-sub">Payment method</h3>
+      <div class="co-methods">
+        <label class="co-method"><input type="radio" name="method" value="UPI" checked><span>UPI</span></label>
+        <label class="co-method"><input type="radio" name="method" value="Card"><span>Card</span></label>
+        <label class="co-method"><input type="radio" name="method" value="COD"><span>Cash on Delivery</span></label>
+      </div>
+      <div id="payFields"></div>
+
+      <p class="co-error" id="coError"></p>
+      <button type="submit" class="co-pay-btn" id="coPayBtn">Pay ${formatINR(total)}</button>
+    </form>
+  `;
+
+  renderPayFields("UPI");
+
+  const form = document.getElementById("checkoutForm");
+  const payBtn = document.getElementById("coPayBtn");
+
+  form.querySelectorAll('input[name="method"]').forEach(radio => {
+    radio.addEventListener("change", () => {
+      renderPayFields(radio.value);
+      payBtn.textContent = radio.value === "COD"
+        ? "Place Order"
+        : `Pay ${formatINR(total)}`;
+      document.getElementById("coError").textContent = "";
+    });
+  });
+
+  form.addEventListener("submit", e => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form).entries());
+    const error = validateCheckout(data);
+    if (error) {
+      document.getElementById("coError").textContent = error;
       return;
     }
-
-    const totalPrice = cart.reduce(
-      (sum, item) => sum + item.price * item.qty,
-      0
-    );
-
-    alert(
-      `Demo Checkout
-
-Amount: ₹${totalPrice.toLocaleString('en-IN')}
-
-Available Payment Methods:
-• UPI
-• PhonePe
-• Google Pay
-• Paytm
-• Visa
-• Mastercard
-• RuPay`
-    );
+    startPayment(data);
   });
 }
+
+function startPayment(data) {
+  isProcessing = true;
+  checkoutBody.innerHTML = `
+    <div class="co-processing">
+      <div class="co-spinner"></div>
+      <h3>${data.method === "COD" ? "Placing your order…" : "Processing payment…"}</h3>
+      <p>Please don't close this window.</p>
+    </div>
+  `;
+
+  setTimeout(() => {
+    const order = {
+      id: "LUM" + Date.now().toString().slice(-8),
+      date: new Date().toISOString(),
+      items: cart.map(i => ({ id: i.id, name: i.name, qty: i.qty, price: i.price })),
+      total: cartTotalValue(),
+      method: data.method, // card / UPI details are NEVER stored
+      userEmail: currentUserEmail(),
+      customer: {
+        name: data.name.trim(),
+        phone: data.phone.trim(),
+        address: data.address.trim(),
+        pincode: data.pincode.trim()
+      },
+      status: data.method === "COD" ? "Confirmed (pay on delivery)" : "Paid (demo)"
+    };
+
+    saveOrder(order);
+
+    cart = [];
+    updateCartUI();
+
+    isProcessing = false;
+    renderSuccess(order);
+  }, 2200);
+}
+
+function saveOrder(order) {
+  try {
+    const orders = JSON.parse(localStorage.getItem(ORDERS_KEY)) || [];
+    orders.push(order);
+    localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+  } catch (e) {
+    console.warn("Could not save order", e);
+  }
+}
+
+function renderSuccess(order) {
+  const methodLabel = order.method === "COD" ? "Cash on Delivery" : order.method;
+  checkoutBody.innerHTML = `
+    <div class="co-success">
+      <div class="co-check">✓</div>
+      <h2>Order placed successfully!</h2>
+      <p class="co-thanks">Thank you, ${escapeHtml(order.customer.name)}.</p>
+
+      <div class="co-summary">
+        <div class="co-row"><span>Order ID</span><strong>${order.id}</strong></div>
+        <div class="co-row"><span>Amount</span><strong>${formatINR(order.total)}</strong></div>
+        <div class="co-row"><span>Payment</span><strong>${methodLabel}</strong></div>
+        <div class="co-row"><span>Status</span><strong>${escapeHtml(order.status)}</strong></div>
+      </div>
+
+      <p class="co-demo-note">This is a demo order. Nothing was charged and nothing will be shipped.</p>
+      <button class="co-pay-btn" id="coDone">Continue Shopping</button>
+    </div>
+  `;
+  document.getElementById("coDone").addEventListener("click", closeCheckout);
+}
+
+checkoutClose.addEventListener("click", closeCheckout);
+checkoutOverlay.addEventListener("click", closeCheckout);
+
+const checkoutBtn = document.getElementById("checkoutBtn");
+if (checkoutBtn) {
+  checkoutBtn.addEventListener("click", openCheckout);
+}
+
 // ===== INIT =====
 displayProducts(products);
+updateCartUI(); // shows the saved cart after a page refresh
